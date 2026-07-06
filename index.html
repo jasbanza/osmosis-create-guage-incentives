@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Osmosis — Create Gauge Incentives</title>
+<style>
+  :root {
+    --bg: #0e0a1f;
+    --card: #1a1432;
+    --card2: #221a40;
+    --border: #3a2f63;
+    --text: #e8e4f5;
+    --muted: #9a92b8;
+    --accent: #a06af9;
+    --accent2: #7c3aed;
+    --good: #4ade80;
+    --bad: #f87171;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(ellipse at top, #1c1240 0%, var(--bg) 55%);
+    min-height: 100vh;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1rem 4rem;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: .9rem; margin-bottom: 1.5rem; text-align: center; }
+  .card {
+    width: 100%;
+    max-width: 640px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1rem;
+  }
+  .card h2 {
+    font-size: .8rem;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--muted);
+    margin: 0 0 1rem;
+  }
+  label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: .3rem; }
+  input, select {
+    width: 100%;
+    background: var(--card2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: .55rem .7rem;
+    font-size: .95rem;
+    font-family: inherit;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  input:disabled, select:disabled, button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: .75rem; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 140px; }
+  .field { margin-bottom: .9rem; }
+  button {
+    background: linear-gradient(135deg, var(--accent2), var(--accent));
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: .6rem 1.1rem;
+    font-size: .95rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button.secondary { background: var(--card2); border: 1px solid var(--border); }
+  button:hover:not(:disabled) { filter: brightness(1.15); }
+  .addr {
+    font-family: Consolas, monospace;
+    font-size: .8rem;
+    color: var(--good);
+    word-break: break-all;
+    margin-top: .6rem;
+  }
+  .hint { font-size: .75rem; color: var(--muted); margin-top: .3rem; }
+  .warn-box {
+    background: rgba(251, 191, 36, .08);
+    border: 1px solid rgba(251, 191, 36, .35);
+    border-radius: 8px;
+    padding: .6rem .8rem;
+    font-size: .8rem;
+    color: var(--warn);
+    margin-top: .9rem;
+  }
+  #summary {
+    background: var(--card2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: .8rem;
+    font-family: Consolas, monospace;
+    font-size: .78rem;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--muted);
+    margin-top: .9rem;
+    display: none;
+  }
+  #status { margin-top: .9rem; font-size: .85rem; white-space: pre-wrap; word-break: break-all; }
+  #status a { color: var(--accent); }
+  .ok { color: var(--good); }
+  .err { color: var(--bad); }
+  .durations { display: flex; gap: .75rem; flex-wrap: wrap; }
+  .durations > div { flex: 1; min-width: 130px; }
+  footer { color: var(--muted); font-size: .75rem; margin-top: 1rem; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<h1>Osmosis <span>Gauge Incentive</span> Creator</h1>
+<div class="sub">Create external incentive gauges for classic (gamm) pools on osmosis-1.<br>
+Rewards are escrowed on creation and the chain charges a <b>50&nbsp;OSMO fee per gauge</b>.</div>
+
+<div class="card">
+  <h2>1 · Wallet</h2>
+  <div class="row">
+    <div><button id="btnConnect">Connect Keplr</button></div>
+    <div><button id="btnRefresh" class="secondary" disabled>Refresh balances</button></div>
+  </div>
+  <div class="addr" id="address"></div>
+</div>
+
+<div class="card">
+  <h2>2 · Gauge parameters</h2>
+
+  <div class="row field">
+    <div>
+      <label for="poolId">Pool ID (classic pool)</label>
+      <input id="poolId" type="number" min="1" value="1">
+      <div class="hint">Lockup denom: <span id="gammDenom">gamm/pool/1</span></div>
+    </div>
+    <div>
+      <label for="epochs">Epochs paid over (days)</label>
+      <input id="epochs" type="number" min="1" value="30">
+      <div class="hint">Reward is split evenly across this many daily epochs.</div>
+    </div>
+  </div>
+
+  <div class="field">
+    <label for="asset">Reward asset (from wallet balances)</label>
+    <select id="asset" disabled><option>Connect wallet &amp; refresh balances first</option></select>
+    <div class="hint" id="assetHint"></div>
+  </div>
+
+  <div class="field">
+    <label>Reward amount per lockup duration (leave blank to skip a tier)</label>
+    <div class="durations">
+      <div>
+        <label for="amt1">1 day gauge</label>
+        <input id="amt1" type="text" inputmode="decimal" placeholder="e.g. 1000">
+      </div>
+      <div>
+        <label for="amt7">7 day gauge</label>
+        <input id="amt7" type="text" inputmode="decimal" placeholder="—">
+      </div>
+      <div>
+        <label for="amt14">14 day gauge</label>
+        <input id="amt14" type="text" inputmode="decimal" placeholder="—">
+      </div>
+    </div>
+    <div class="hint">Amounts are in display units (e.g. OSMO, not uosmo). A 1-day gauge reaches all bonders; 7/14-day gauges only reach longer bonders. Each non-empty tier creates one gauge (50 OSMO fee each).</div>
+  </div>
+
+  <div class="row field">
+    <div>
+      <label for="startTime">Start time (local) — distribution begins at the first daily epoch after this</label>
+      <input id="startTime" type="datetime-local">
+    </div>
+  </div>
+
+  <div class="warn-box" id="feeWarn">Gauges to create: 0 · chain fee: 0 OSMO (plus gas)</div>
+</div>
+
+<div class="card">
+  <h2>3 · Review &amp; broadcast</h2>
+  <button id="btnPreview" class="secondary">Preview messages</button>
+  <button id="btnSubmit" disabled>Sign &amp; broadcast</button>
+  <div id="summary"></div>
+  <div id="status"></div>
+</div>
+
+<footer>
+  Endpoints: <a href="https://lcd.osmosis.zone" target="_blank">lcd.osmosis.zone</a> ·
+  <a href="https://rpc.osmosis.zone" target="_blank">rpc.osmosis.zone</a> ·
+  source: <a href="https://github.com/jasbanza/osmosis-create-guage-incentives" target="_blank">jasbanza/osmosis-create-guage-incentives</a>
+</footer>
+
+<script type="module">
+import { SigningStargateClient, GasPrice, defaultRegistryTypes } from "https://esm.sh/@cosmjs/stargate@0.32.4";
+import { Registry } from "https://esm.sh/@cosmjs/proto-signing@0.32.4";
+import { BinaryWriter } from "https://esm.sh/cosmjs-types@0.9.0/binary";
+import { encodeMsgCreateGauge, MSG_CREATE_GAUGE_TYPE_URL } from "./msg.js";
+
+const CHAIN_ID = "osmosis-1";
+const LCD = "https://lcd.osmosis.zone";
+const RPC = "https://rpc.osmosis.zone";
+const ASSETLIST_URL = "https://raw.githubusercontent.com/osmosis-labs/assetlists/main/osmosis-1/generated/frontend/assetlist.json";
+const DURATIONS = [
+  { inputId: "amt1", label: "1 day", seconds: 86400n },
+  { inputId: "amt7", label: "7 days", seconds: 604800n },
+  { inputId: "amt14", label: "14 days", seconds: 1209600n },
+];
+
+const registry = new Registry(defaultRegistryTypes);
+registry.register(MSG_CREATE_GAUGE_TYPE_URL, {
+  typeUrl: MSG_CREATE_GAUGE_TYPE_URL,
+  encode: (m, w = new BinaryWriter()) => encodeMsgCreateGauge(w, m),
+  decode: () => { throw new Error("decode not implemented"); },
+  fromPartial: (m) => m,
+});
+
+const $ = (id) => document.getElementById(id);
+let address = null;
+let assetIndex = null;   // denom -> { symbol, decimals }
+let balances = [];       // [{ denom, amount }]
+
+function setStatus(html, cls = "") {
+  $("status").innerHTML = cls ? `<span class="${cls}">${html}</span>` : html;
+}
+
+async function loadAssetIndex() {
+  if (assetIndex) return assetIndex;
+  const res = await fetch(ASSETLIST_URL);
+  const list = await res.json();
+  assetIndex = {};
+  for (const a of list.assets) {
+    assetIndex[a.coinMinimalDenom] = { symbol: a.symbol, decimals: a.decimals ?? 6 };
+  }
+  return assetIndex;
+}
+
+function assetInfo(denom) {
+  return assetIndex?.[denom] ?? { symbol: denom.length > 24 ? denom.slice(0, 14) + "…" + denom.slice(-6) : denom, decimals: 6, unknown: true };
+}
+
+function toDisplay(baseAmount, decimals) {
+  const s = baseAmount.padStart(decimals + 1, "0");
+  const int = s.slice(0, s.length - decimals);
+  const frac = s.slice(s.length - decimals).replace(/0+$/, "");
+  return frac ? `${int}.${frac}` : int;
+}
+
+// Decimal-string → base-unit integer string, no floats.
+function toBaseUnits(display, decimals) {
+  const m = display.trim().match(/^(\d+)(?:\.(\d+))?$/);
+  if (!m) throw new Error(`Invalid amount: "${display}"`);
+  const frac = (m[2] || "").slice(0, decimals).padEnd(decimals, "0");
+  const out = (m[1] + frac).replace(/^0+(?=\d)/, "");
+  if (BigInt(out) <= 0n) throw new Error(`Amount must be positive: "${display}"`);
+  return out;
+}
+
+async function connect() {
+  if (!window.keplr) {
+    setStatus("Keplr extension not found. Install it and reload.", "err");
+    return;
+  }
+  await window.keplr.enable(CHAIN_ID);
+  const signer = window.keplr.getOfflineSigner(CHAIN_ID);
+  const accounts = await signer.getAccounts();
+  address = accounts[0].address;
+  $("address").textContent = address;
+  $("btnRefresh").disabled = false;
+  setStatus("Connected. Now refresh balances to pick a reward asset.");
+  await refreshBalances();
+}
+
+async function refreshBalances() {
+  if (!address) return;
+  setStatus("Loading balances…");
+  await loadAssetIndex();
+  const res = await fetch(`${LCD}/cosmos/bank/v1beta1/balances/${address}?pagination.limit=1000`);
+  const data = await res.json();
+  balances = (data.balances || []).filter((b) => !b.denom.startsWith("gamm/pool/") && BigInt(b.amount) > 0n);
+  const sel = $("asset");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  if (balances.length === 0) {
+    sel.innerHTML = "<option>No balances found</option>";
+    sel.disabled = true;
+    setStatus("No spendable balances found for this address.", "err");
+    return;
+  }
+  // Known assets first, then unknown denoms.
+  balances.sort((a, b) => {
+    const ka = assetIndex[a.denom] ? 0 : 1;
+    const kb = assetIndex[b.denom] ? 0 : 1;
+    return ka - kb || assetInfo(a.denom).symbol.localeCompare(assetInfo(b.denom).symbol);
+  });
+  for (const b of balances) {
+    const info = assetInfo(b.denom);
+    const opt = document.createElement("option");
+    opt.value = b.denom;
+    opt.textContent = `${info.symbol} — ${toDisplay(b.amount, info.decimals)}${info.unknown ? " (unknown asset, assuming 6 decimals)" : ""}`;
+    sel.appendChild(opt);
+  }
+  sel.disabled = false;
+  if (prev && balances.some((b) => b.denom === prev)) sel.value = prev;
+  updateAssetHint();
+  setStatus(`Loaded ${balances.length} balance(s).`, "ok");
+}
+
+function updateAssetHint() {
+  const denom = $("asset").value;
+  if (!denom || $("asset").disabled) { $("assetHint").textContent = ""; return; }
+  $("assetHint").textContent = `Base denom: ${denom}`;
+}
+
+function buildMsgs() {
+  const poolId = parseInt($("poolId").value, 10);
+  if (!poolId || poolId < 1) throw new Error("Enter a valid pool ID.");
+  const epochs = parseInt($("epochs").value, 10);
+  if (!epochs || epochs < 1) throw new Error("Enter a valid number of epochs.");
+  const denom = $("asset").value;
+  if (!denom || $("asset").disabled) throw new Error("Connect wallet and select a reward asset first.");
+  const info = assetInfo(denom);
+
+  const startInput = $("startTime").value;
+  const startDate = startInput ? new Date(startInput) : new Date();
+  const startTime = { seconds: BigInt(Math.floor(startDate.getTime() / 1000)), nanos: 0 };
+
+  const msgs = [];
+  for (const d of DURATIONS) {
+    const raw = $(d.inputId).value.trim();
+    if (!raw) continue;
+    const amount = toBaseUnits(raw, info.decimals);
+    msgs.push({
+      typeUrl: MSG_CREATE_GAUGE_TYPE_URL,
+      value: {
+        isPerpetual: false,
+        owner: address,
+        distributeTo: {
+          lockQueryType: 0, // ByDuration
+          denom: `gamm/pool/${poolId}`,
+          duration: { seconds: d.seconds, nanos: 0 },
+          timestamp: undefined,
+        },
+        coins: [{ denom, amount }],
+        startTime,
+        numEpochsPaidOver: BigInt(epochs),
+        poolId: 0n,
+      },
+      _label: `${d.label} gauge · ${raw} ${info.symbol} (${amount} ${denom}) over ${epochs} epochs`,
+    });
+  }
+  if (msgs.length === 0) throw new Error("Enter an amount for at least one duration tier.");
+  return msgs;
+}
+
+function updateFeeWarn() {
+  const n = DURATIONS.filter((d) => $(d.inputId).value.trim()).length;
+  $("feeWarn").textContent = `Gauges to create: ${n} · chain fee: ${n * 50} OSMO (plus gas). Reward coins are escrowed immediately.`;
+}
+
+function preview() {
+  try {
+    const msgs = buildMsgs();
+    const box = $("summary");
+    box.style.display = "block";
+    box.textContent =
+      msgs.map((m) => "• " + m._label).join("\n") +
+      "\n\n" +
+      JSON.stringify(msgs.map(({ _label, ...m }) => m), (k, v) => (typeof v === "bigint" ? v.toString() : v), 2);
+    $("btnSubmit").disabled = false;
+    setStatus("Preview looks good? Hit Sign & broadcast.");
+  } catch (e) {
+    $("btnSubmit").disabled = true;
+    setStatus(e.message, "err");
+  }
+}
+
+async function submit() {
+  let msgs;
+  try {
+    msgs = buildMsgs().map(({ _label, ...m }) => m);
+  } catch (e) {
+    setStatus(e.message, "err");
+    return;
+  }
+  $("btnSubmit").disabled = true;
+  try {
+    setStatus("Connecting to RPC…");
+    const signer = window.keplr.getOfflineSigner(CHAIN_ID);
+    const client = await SigningStargateClient.connectWithSigner(RPC, signer, {
+      registry,
+      gasPrice: GasPrice.fromString("0.0025uosmo"),
+    });
+    setStatus("Simulating & waiting for Keplr signature…");
+    const result = await client.signAndBroadcast(address, msgs, 1.5, "created via osmosis-create-guage-incentives");
+    if (result.code === 0) {
+      setStatus(
+        `✅ Success! Tx: <a href="https://www.mintscan.io/osmosis/tx/${result.transactionHash}" target="_blank">${result.transactionHash}</a>`,
+        "ok"
+      );
+    } else {
+      setStatus(`❌ Tx failed on-chain (code ${result.code}): ${result.rawLog || ""}`, "err");
+    }
+  } catch (e) {
+    setStatus(`❌ ${e.message}`, "err");
+  } finally {
+    $("btnSubmit").disabled = false;
+  }
+}
+
+$("btnConnect").addEventListener("click", () => connect().catch((e) => setStatus(e.message, "err")));
+$("btnRefresh").addEventListener("click", () => refreshBalances().catch((e) => setStatus(e.message, "err")));
+$("btnPreview").addEventListener("click", preview);
+$("btnSubmit").addEventListener("click", submit);
+$("asset").addEventListener("change", updateAssetHint);
+$("poolId").addEventListener("input", () => { $("gammDenom").textContent = `gamm/pool/${$("poolId").value || "?"}`; });
+for (const d of DURATIONS) $(d.inputId).addEventListener("input", updateFeeWarn);
+updateFeeWarn();
+
+// Default start time = now, in the local datetime-local format.
+const now = new Date();
+now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+$("startTime").value = now.toISOString().slice(0, 16);
+</script>
+
+</body>
+</html>
