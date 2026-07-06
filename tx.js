@@ -6,6 +6,7 @@ import { ProtoWriter } from "./proto.js";
 
 export const SIGN_MODE_UNSPECIFIED = 0;
 export const SIGN_MODE_DIRECT = 1;
+export const SIGN_MODE_LEGACY_AMINO_JSON = 127;
 
 export function encodeTxBody({ messages, memo }) {
   const w = new ProtoWriter();

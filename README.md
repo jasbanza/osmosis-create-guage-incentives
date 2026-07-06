@@ -18,8 +18,7 @@ No bundler, no CDN imports (an earlier cosmjs-via-esm.sh approach died on a brok
 - [proto.js](proto.js) — minimal protobuf writer (varint + length-delimited nesting).
 - [msg.js](msg.js) — `/osmosis.incentives.MsgCreateGauge` encoder, verified byte-for-byte against osmojs.
 - [tx.js](tx.js) — `TxBody` / `AuthInfo` / `TxRaw` / secp256k1 `PubKey` encoders, verified byte-for-byte against cosmjs-types, plus a live simulate smoke test against `lcd.osmosis.zone` that executed into `x/incentives/keeper/gauge.go`.
-
-Note for Ledger users: direct signing is not supported by Ledger (amino only), so hardware accounts are rejected with a clear message.
+- [amino.js](amino.js) — amino JSON converter for `MsgCreateGauge` (`SIGN_MODE_LEGACY_AMINO_JSON`), verified against osmojs's amino converters. Used automatically when Keplr reports a Ledger account, since Ledger can only sign amino.
 
 ## Costs to be aware of
 

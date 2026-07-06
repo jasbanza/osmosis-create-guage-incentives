@@ -208,7 +208,8 @@ window.addEventListener("error", (e) => {
 <script type="module">
 import { ProtoWriter } from "./proto.js";
 import { encodeMsgCreateGauge, MSG_CREATE_GAUGE_TYPE_URL } from "./msg.js";
-import { encodeTxBody, encodePubKeySecp256k1, encodeAuthInfo, encodeTxRaw, SIGN_MODE_UNSPECIFIED, SIGN_MODE_DIRECT } from "./tx.js";
+import { encodeTxBody, encodePubKeySecp256k1, encodeAuthInfo, encodeTxRaw, SIGN_MODE_UNSPECIFIED, SIGN_MODE_DIRECT, SIGN_MODE_LEGACY_AMINO_JSON } from "./tx.js";
+import { msgCreateGaugeToAmino } from "./amino.js";
 
 const CHAIN_ID = "osmosis-1";
 const LCD = "https://lcd.osmosis.zone";
@@ -224,6 +225,7 @@ const DURATIONS = [
 const $ = (id) => document.getElementById(id);
 let address = null;
 let pubKey = null;       // Uint8Array (compressed secp256k1)
+let isLedger = false;    // Ledger can only sign amino JSON
 let assetIndex = null;   // denom -> { symbol, decimals }
 let balances = [];       // [{ denom, amount }]
 
@@ -293,12 +295,9 @@ async function connect() {
   const key = await window.keplr.getKey(CHAIN_ID);
   address = key.bech32Address;
   pubKey = key.pubKey;
-  $("address").textContent = address;
+  isLedger = key.isNanoLedger;
+  $("address").textContent = address + (isLedger ? "  (Ledger — amino signing)" : "");
   $("btnRefresh").disabled = false;
-  if (key.isNanoLedger) {
-    setStatus("Ledger accounts are not supported (this tool uses direct signing; Ledger only signs amino).", "err");
-    return;
-  }
   setStatus("Connected. Loading balances…");
   await refreshBalances();
 }
@@ -460,27 +459,54 @@ async function submit() {
     const feeUosmo = (gasLimit * GAS_PRICE_UOSMO_NUM + GAS_PRICE_UOSMO_DEN - 1n) / GAS_PRICE_UOSMO_DEN;
 
     setStatus(`Gas: ${gasLimit} (fee ${toDisplay(feeUosmo.toString(), 6)} OSMO). Waiting for Keplr signature…`);
-    const authInfoBytes = encodeAuthInfo({
-      pubkeyAny,
-      sequence,
-      mode: SIGN_MODE_DIRECT,
-      feeAmount: [{ denom: "uosmo", amount: feeUosmo.toString() }],
-      gasLimit,
-    });
-    const signer = window.keplr.getOfflineSigner(CHAIN_ID);
-    const { signed, signature } = await signer.signDirect(address, {
-      bodyBytes,
-      authInfoBytes,
-      chainId: CHAIN_ID,
-      accountNumber,
-    });
+    const feeAmount = [{ denom: "uosmo", amount: feeUosmo.toString() }];
+    let txRaw;
+    if (isLedger) {
+      // Ledger only signs amino JSON. Sign the StdSignDoc, then rebuild the
+      // proto tx to mirror exactly what was signed (Keplr may adjust the fee).
+      const stdSignDoc = {
+        chain_id: CHAIN_ID,
+        account_number: accountNumber.toString(),
+        sequence: sequence.toString(),
+        fee: { amount: feeAmount, gas: gasLimit.toString() },
+        msgs: msgs.map((m) => msgCreateGaugeToAmino(m.value)),
+        memo: "",
+      };
+      const { signed, signature } = await window.keplr.signAmino(CHAIN_ID, address, stdSignDoc);
+      txRaw = encodeTxRaw({
+        bodyBytes: encodeTxBody({ messages: anyMsgs, memo: signed.memo }),
+        authInfoBytes: encodeAuthInfo({
+          pubkeyAny,
+          sequence: BigInt(signed.sequence),
+          mode: SIGN_MODE_LEGACY_AMINO_JSON,
+          feeAmount: signed.fee.amount,
+          gasLimit: BigInt(signed.fee.gas),
+        }),
+        signatures: [b64decode(signature.signature)],
+      });
+    } else {
+      const authInfoBytes = encodeAuthInfo({
+        pubkeyAny,
+        sequence,
+        mode: SIGN_MODE_DIRECT,
+        feeAmount,
+        gasLimit,
+      });
+      const signer = window.keplr.getOfflineSigner(CHAIN_ID);
+      const { signed, signature } = await signer.signDirect(address, {
+        bodyBytes,
+        authInfoBytes,
+        chainId: CHAIN_ID,
+        accountNumber,
+      });
+      txRaw = encodeTxRaw({
+        bodyBytes: signed.bodyBytes,
+        authInfoBytes: signed.authInfoBytes,
+        signatures: [b64decode(signature.signature)],
+      });
+    }
 
     setStatus("Broadcasting…");
-    const txRaw = encodeTxRaw({
-      bodyBytes: signed.bodyBytes,
-      authInfoBytes: signed.authInfoBytes,
-      signatures: [b64decode(signature.signature)],
-    });
     const bcast = await lcdJson(`/cosmos/tx/v1beta1/txs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
