@@ -193,42 +193,63 @@ Rewards are escrowed on creation and the chain charges a <b>50&nbsp;OSMO fee per
 </div>
 
 <footer>
-  Endpoints: <a href="https://lcd.osmosis.zone" target="_blank">lcd.osmosis.zone</a> ·
-  <a href="https://rpc.osmosis.zone" target="_blank">rpc.osmosis.zone</a> ·
+  Endpoint: <a href="https://lcd.osmosis.zone" target="_blank">lcd.osmosis.zone</a> ·
   source: <a href="https://github.com/jasbanza/osmosis-create-guage-incentives" target="_blank">jasbanza/osmosis-create-guage-incentives</a>
 </footer>
 
+<script>
+// Surface module-load failures instead of a silently dead page.
+window.addEventListener("error", (e) => {
+  const s = document.getElementById("status");
+  if (s && !s.textContent) s.innerHTML = '<span class="err">Script error: ' + e.message + "</span>";
+});
+</script>
+
 <script type="module">
-import { SigningStargateClient, GasPrice, defaultRegistryTypes } from "https://esm.sh/@cosmjs/stargate@0.32.4";
-import { Registry } from "https://esm.sh/@cosmjs/proto-signing@0.32.4";
-import { BinaryWriter } from "https://esm.sh/cosmjs-types@0.9.0/binary";
+import { ProtoWriter } from "./proto.js";
 import { encodeMsgCreateGauge, MSG_CREATE_GAUGE_TYPE_URL } from "./msg.js";
+import { encodeTxBody, encodePubKeySecp256k1, encodeAuthInfo, encodeTxRaw, SIGN_MODE_UNSPECIFIED, SIGN_MODE_DIRECT } from "./tx.js";
 
 const CHAIN_ID = "osmosis-1";
 const LCD = "https://lcd.osmosis.zone";
-const RPC = "https://rpc.osmosis.zone";
 const ASSETLIST_URL = "https://raw.githubusercontent.com/osmosis-labs/assetlists/main/osmosis-1/generated/frontend/assetlist.json";
+const GAS_PRICE_UOSMO_NUM = 25n;   // 0.0025 uosmo/gas = 25 / 10000
+const GAS_PRICE_UOSMO_DEN = 10000n;
 const DURATIONS = [
   { inputId: "amt1", label: "1 day", seconds: 86400n },
   { inputId: "amt7", label: "7 days", seconds: 604800n },
   { inputId: "amt14", label: "14 days", seconds: 1209600n },
 ];
 
-const registry = new Registry(defaultRegistryTypes);
-registry.register(MSG_CREATE_GAUGE_TYPE_URL, {
-  typeUrl: MSG_CREATE_GAUGE_TYPE_URL,
-  encode: (m, w = new BinaryWriter()) => encodeMsgCreateGauge(w, m),
-  decode: () => { throw new Error("decode not implemented"); },
-  fromPartial: (m) => m,
-});
-
 const $ = (id) => document.getElementById(id);
 let address = null;
+let pubKey = null;       // Uint8Array (compressed secp256k1)
 let assetIndex = null;   // denom -> { symbol, decimals }
 let balances = [];       // [{ denom, amount }]
 
 function setStatus(html, cls = "") {
   $("status").innerHTML = cls ? `<span class="${cls}">${html}</span>` : html;
+}
+
+function b64encode(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 4096) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 4096));
+  }
+  return btoa(bin);
+}
+
+function b64decode(str) {
+  return Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+}
+
+async function lcdJson(path, init) {
+  const res = await fetch(`${LCD}${path}`, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || `${path} failed with HTTP ${res.status}`);
+  }
+  return data;
 }
 
 async function loadAssetIndex() {
@@ -269,12 +290,16 @@ async function connect() {
     return;
   }
   await window.keplr.enable(CHAIN_ID);
-  const signer = window.keplr.getOfflineSigner(CHAIN_ID);
-  const accounts = await signer.getAccounts();
-  address = accounts[0].address;
+  const key = await window.keplr.getKey(CHAIN_ID);
+  address = key.bech32Address;
+  pubKey = key.pubKey;
   $("address").textContent = address;
   $("btnRefresh").disabled = false;
-  setStatus("Connected. Now refresh balances to pick a reward asset.");
+  if (key.isNanoLedger) {
+    setStatus("Ledger accounts are not supported (this tool uses direct signing; Ledger only signs amino).", "err");
+    return;
+  }
+  setStatus("Connected. Loading balances…");
   await refreshBalances();
 }
 
@@ -282,8 +307,7 @@ async function refreshBalances() {
   if (!address) return;
   setStatus("Loading balances…");
   await loadAssetIndex();
-  const res = await fetch(`${LCD}/cosmos/bank/v1beta1/balances/${address}?pagination.limit=1000`);
-  const data = await res.json();
+  const data = await lcdJson(`/cosmos/bank/v1beta1/balances/${address}?pagination.limit=1000`);
   balances = (data.balances || []).filter((b) => !b.denom.startsWith("gamm/pool/") && BigInt(b.amount) > 0n);
   const sel = $("asset");
   const prev = sel.value;
@@ -382,32 +406,107 @@ function preview() {
   }
 }
 
+function findAccountFields(obj) {
+  // The auth response nests BaseAccount differently for vesting/module accounts.
+  if (obj && typeof obj === "object") {
+    if (obj.account_number !== undefined && obj.sequence !== undefined) return obj;
+    for (const v of Object.values(obj)) {
+      const found = findAccountFields(v);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 async function submit() {
   let msgs;
   try {
-    msgs = buildMsgs().map(({ _label, ...m }) => m);
+    msgs = buildMsgs();
   } catch (e) {
     setStatus(e.message, "err");
     return;
   }
   $("btnSubmit").disabled = true;
   try {
-    setStatus("Connecting to RPC…");
-    const signer = window.keplr.getOfflineSigner(CHAIN_ID);
-    const client = await SigningStargateClient.connectWithSigner(RPC, signer, {
-      registry,
-      gasPrice: GasPrice.fromString("0.0025uosmo"),
+    const anyMsgs = msgs.map((m) => ({
+      typeUrl: m.typeUrl,
+      value: encodeMsgCreateGauge(new ProtoWriter(), m.value).finish(),
+    }));
+    const bodyBytes = encodeTxBody({ messages: anyMsgs, memo: "" });
+    const pubkeyAny = {
+      typeUrl: "/cosmos.crypto.secp256k1.PubKey",
+      value: encodePubKeySecp256k1(pubKey),
+    };
+
+    setStatus("Fetching account & simulating gas…");
+    const acctData = await lcdJson(`/cosmos/auth/v1beta1/accounts/${address}`);
+    const acct = findAccountFields(acctData.account);
+    if (!acct) throw new Error("Could not read account number/sequence from LCD response.");
+    const sequence = BigInt(acct.sequence);
+    const accountNumber = BigInt(acct.account_number);
+
+    const simTxRaw = encodeTxRaw({
+      bodyBytes,
+      authInfoBytes: encodeAuthInfo({ pubkeyAny, sequence, mode: SIGN_MODE_UNSPECIFIED, feeAmount: [], gasLimit: 0n }),
+      signatures: [new Uint8Array(0)],
     });
-    setStatus("Simulating & waiting for Keplr signature…");
-    const result = await client.signAndBroadcast(address, msgs, 1.5, "created via osmosis-create-guage-incentives");
-    if (result.code === 0) {
-      setStatus(
-        `✅ Success! Tx: <a href="https://www.mintscan.io/osmosis/tx/${result.transactionHash}" target="_blank">${result.transactionHash}</a>`,
-        "ok"
-      );
-    } else {
-      setStatus(`❌ Tx failed on-chain (code ${result.code}): ${result.rawLog || ""}`, "err");
+    const sim = await lcdJson(`/cosmos/tx/v1beta1/simulate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tx_bytes: b64encode(simTxRaw) }),
+    });
+    const gasUsed = BigInt(sim.gas_info.gas_used);
+    const gasLimit = (gasUsed * 15n) / 10n;
+    const feeUosmo = (gasLimit * GAS_PRICE_UOSMO_NUM + GAS_PRICE_UOSMO_DEN - 1n) / GAS_PRICE_UOSMO_DEN;
+
+    setStatus(`Gas: ${gasLimit} (fee ${toDisplay(feeUosmo.toString(), 6)} OSMO). Waiting for Keplr signature…`);
+    const authInfoBytes = encodeAuthInfo({
+      pubkeyAny,
+      sequence,
+      mode: SIGN_MODE_DIRECT,
+      feeAmount: [{ denom: "uosmo", amount: feeUosmo.toString() }],
+      gasLimit,
+    });
+    const signer = window.keplr.getOfflineSigner(CHAIN_ID);
+    const { signed, signature } = await signer.signDirect(address, {
+      bodyBytes,
+      authInfoBytes,
+      chainId: CHAIN_ID,
+      accountNumber,
+    });
+
+    setStatus("Broadcasting…");
+    const txRaw = encodeTxRaw({
+      bodyBytes: signed.bodyBytes,
+      authInfoBytes: signed.authInfoBytes,
+      signatures: [b64decode(signature.signature)],
+    });
+    const bcast = await lcdJson(`/cosmos/tx/v1beta1/txs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tx_bytes: b64encode(txRaw), mode: "BROADCAST_MODE_SYNC" }),
+    });
+    const resp = bcast.tx_response;
+    if (resp.code !== 0) {
+      throw new Error(`Rejected by node (code ${resp.code}): ${resp.raw_log}`);
     }
+    const hash = resp.txhash;
+    setStatus(`Broadcast OK, waiting for inclusion… tx ${hash}`);
+
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const found = await fetch(`${LCD}/cosmos/tx/v1beta1/txs/${hash}`);
+      if (!found.ok) continue; // not yet indexed
+      const tx = await found.json();
+      const code = tx.tx_response?.code ?? -1;
+      if (code === 0) {
+        setStatus(`✅ Success! Tx: <a href="https://www.mintscan.io/osmosis/tx/${hash}" target="_blank">${hash}</a>`, "ok");
+      } else {
+        setStatus(`❌ Tx failed on-chain (code ${code}): ${tx.tx_response?.raw_log || ""}`, "err");
+      }
+      return;
+    }
+    setStatus(`Broadcast, but not seen on-chain after 60s. Check: <a href="https://www.mintscan.io/osmosis/tx/${hash}" target="_blank">${hash}</a>`);
   } catch (e) {
     setStatus(`❌ ${e.message}`, "err");
   } finally {
